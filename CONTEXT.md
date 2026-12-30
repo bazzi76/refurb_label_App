@@ -67,7 +67,7 @@ refurb_label_App/
 
 | Endpoint | Metodo | Funzione |
 |----------|--------|----------|
-| `/api/verify` | POST | Verifica gateway per **ext_sn (8000XXXX) o FR (FRXXXXX)**; restituisce anche `box` (assegnazione FR o null = deposito) |
+| `/api/verify` | POST | Verifica gateway per **ext_sn (8000XXXX), FR (FRXXXXX) o ICCID (19-20 cifre)**; restituisce anche `box` (assegnazione FR o null = deposito) |
 | `/api/print` | POST | Stampa etichetta ZPL su Zebra (3 copie) |
 | `/api/print-fr` | POST | Stampa N etichette FR (QR del codice FR + testo); nessun DB |
 | `/api/print-collaudo` | POST | Stampa foglio collaudo A4 via CUPS |
@@ -248,7 +248,7 @@ refurb_label_App/
 - ✅ Etichetta box Zebra con QR ingrandito + ristampa da Consulta Box
 - ✅ DDT di uscita opzionale + inseribile/modificabile dopo la spedizione
 - ✅ DDT di rientro per singolo FR (inseribile e modificabile)
-- ✅ Ricerca verifica per SN o FR; FR in riepilogo e report (N/A per record storici)
+- ✅ Ricerca verifica per SN, FR o ICCID; FR in riepilogo e report (N/A per record storici)
 - ✅ Link "verifica FR" da Crea Box (chip) e Consulta Box (tabella) → pagina Stampa
 - ✅ Gestione FR fuori scatola (deposito): assegnazione/spostamento da Verifica & Stampa e da tab Deposito
 - ✅ **Rientro box intera** dal terzista (`/api/outbox/return-box`) + rientro FR-per-FR mantenuto
@@ -262,7 +262,7 @@ refurb_label_App/
 - ✅ **Download PDF affidabile**: `Content-Disposition: attachment` + HTTPS (risolve fallimenti intermittenti in Chrome)
 - ✅ **Operatore collaudatore fisso** nel PDF/verbale di collaudo: nome "Lorenzo Bigazzi" stampato nel box firma
 - ✅ **Creazione box `uscita_cliente` funzionante** da Crea Box (`outbox.html`) e Verifica & Stampa (`index.html`): selettore esito, validazione omogeneità, pre-selezione da `fr_registry`
-- ✅ Tutte le modifiche committate e pushate su `origin/main` (ultimo commit: `3631436`)
+- ✅ Tutte le modifiche committate e pushate su `origin/main` (ultimo commit vedi git log)
 
 ## TODO / questioni aperte
 
@@ -286,6 +286,7 @@ refurb_label_App/
 - **Cache browser**: dopo modifiche a HTML/JS, fare hard refresh (Ctrl+Shift+R) per evitare cache stale
 - **Regex seriali**: il sistema accetta sia `RBOX-NNNN` (nuovo) che `RBOX-OUT-NNNN` (legacy) — regex `^RBOX-(OUT-)?\d+$`
 - **Regex FR**: `^FR\d{5}$` (es. FR62676). Case-insensitive (normalizzato a uppercase).
+- **Regex ICCID**: `^\d{19,20}$` (es. 89390100002355554985). Ricerca per ICCID trova solo dispositivi con collaudo in `device_tests`; un ICCID puo comparire su piu record nel tempo (SIM riassegnata in refurb) → viene restituito il collaudo piu recente.
 - **Credenziali DB**: hardcoded in `server.js` (host, user, password) — non in file `.env`
 - **Accesso DB da remoto (pg_hba.conf)**: i client esterni devono essere autorizzati in `/etc/postgresql/17/main/pg_hba.conf` (subnet/IP ammessi: `10.11.12.0/24`, `10.2.0.0/20`, `172.16.0.0/24`, `95.230.187.122/32`) con `scram-sha-256`; dopo una modifica serve `sudo systemctl reload postgresql`. Un IP pubblico non autorizzato produce `FATALE: nessuna voce in pg_hba.conf per l'host ...` anche se il firewall inoltra correttamente. Backup pg_hba in `.bak_*`.
 - **Chromium**: richiesto installato sul server per generazione PDF (`chromium --headless`)
@@ -466,3 +467,36 @@ Oltre a `device_tests`, `outbound_boxes`, `outbound_box_items`, `rientri`, `fr_r
 - **Backup**: `server.js.bak_20261112_operatore`; `CONTEXT.md.bak_20261112`.
 - **Servizio riavviato**: `sudo systemctl restart refurb-labeler.service` (modifica a `server.js`).
 - **Non ancora committato/pushato** (modifica locale sul server in attesa di istruzioni).
+
+### Sessione del 2026-12-16 (analisi seriale ext_sn 80000782)
+
+- **Richiesta**: verifica dello storico del seriale ext_sn **80000782** (possibili ulteriori analisi future su questo seriale).
+- **Risultato** — 2 record in `device_tests`, stesso SN fisico `90e2fc70054e`:
+  - id 937: 19 giu 2026 15:25, ICCID 89390100002239525839, esito OK, edge, etichetta stampata 23 giu 16:40, FR vuoto.
+  - id 1528: 03 set 2026 11:23, stesso ICCID, esito OK, edge, etichetta stampata 04 set 11:02, FR vuoto.
+- **Osservazioni**:
+  - Stesso dispositivo re-testato a settembre (retest dopo ~2.5 mesi), esito OK entrambe le volte, stesso ICCID.
+  - Nessun FR associato (record precedenti all'introduzione del campo FR, ago 2026).
+  - **Non presente in `fr_registry`**: mai entrato nel ciclo box/terzista (nessuna assegnazione box, nessun rientro).
+  - Il record di giugno (id 937, 19 giu) **non** ricade nel range degli ID sovrascritti (757-810) nell'overwrite del 30 luglio → dati integri, non è uno dei record persi.
+- **Backup**: `CONTEXT.md.bak_20261216_serial782`.
+
+### Sessione del 2026-12-30 (ricerca per ICCID in Verifica & Stampa)
+
+- **Funzionalita**: aggiunta la ricerca gateway per **ICCID** (SIM) nella pagina Verifica & Stampa (`index.html`), affianco alle ricerche esistenti per seriale (ext_sn) e FR.
+- **Frontend `index.html`**:
+  - Nuovo terzo input "oppure ICCID" (20 cifre, `inputmode=numeric`, placeholder `8939010000XXXXXXXXXX`).
+  - Esclusione mutua tra i tre campi (digitando in uno si svuotano gli altri); Enter in ognuno → verifica.
+  - `submitVerify()`: priorita **FR (5 cifre) > ICCID (>=19 cifre) > seriale (4 cifre)**; ramo ICCID invia `{ iccid }`.
+  - `autoVerifyFromUrl()`: supporto al query param `?iccid=...` (regex `/^\d{19,20}$/`), oltre a `?fr=` e `?sn=`.
+  - Hint aggiornato: "Priorita: FR > ICCID > seriale".
+- **Backend `server.js` `/api/verify`**:
+  - Body accetta `iccid`; validazione `/^\d{19,20}$/`.
+  - Ricerca per ICCID: carica il collaudo piu recente in `device_tests WHERE iccid=$1 ORDER BY data DESC LIMIT 1`, ne ricava l'FR → `fr_registry`; `dataRow` assegnato in step 1 e riusato in step 2 (no query duplicata).
+  - 404 se nessun collaudo per quell'ICCID; 400 con messaggio formato aggiornato se ICCID non valido.
+  - Fix TDZ: dichiarazione `let dataRow = null` spostata in cima (prima dello step 1) perche assegnata nel ramo ICCID dello step 1.
+- **Dati reali**: 1794 record in `device_tests` hanno ICCID a 20 cifre (formato `8939010000...`); 166 hanno `N/A` (ignorati). Ricerca per ICCID coerente con quella per SN (solo dispositivi collaudati). Un ICCID puo comparire su piu record nel tempo (SIM riassegnata in refurb) → restituito il collaudo piu recente.
+- **Backup**: `public/index.html.bak_20261230_113703`; `server.js.bak_20261230_113703`.
+- **Servizio riavviato**: `sudo systemctl restart refurb-labeler.service` (modifica a `server.js`).
+- **Test end-to-end** (curl su HTTPS): ICCID reale `89390100002355554985` → 200 OK (FR65551, riparato, in_box_cliente, box RBOX-0055); regressione FR + SN OK; ICCID corto → 400; ICCID inesistente → 404.
+- **Commit**: questa sessione.

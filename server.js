@@ -485,20 +485,24 @@ function printCollaudo(htmlContent) {
 // Interroga il DB e restituisce i dati del dispositivo SENZA stampare nulla
 // ------------------------------------------------------------------------------
 app.post('/api/verify', async (req, res) => {
-  const { ext_sn, fr } = req.body;
+  const { ext_sn, fr, iccid } = req.body;
 
-  // Ricerca per FR (FR + 5 cifre) oppure per ext_sn (8000XXXX)
+  // Ricerca per FR (FR + 5 cifre), ICCID (19-20 cifre) oppure ext_sn (8000XXXX)
   let searchBy = null, searchVal = null, label = '';
   if (fr && /^FR\d{5}$/.test(String(fr).trim().toUpperCase())) {
     searchBy = 'fr';
     searchVal = String(fr).trim().toUpperCase();
     label = `FR ${searchVal}`;
+  } else if (iccid && /^\d{19,20}$/.test(String(iccid).trim())) {
+    searchBy = 'iccid';
+    searchVal = String(iccid).trim();
+    label = `ICCID ${searchVal}`;
   } else if (ext_sn && /^8000\d{4}$/.test(ext_sn)) {
     searchBy = 'ext_sn';
     searchVal = ext_sn;
     label = `seriale ${ext_sn}`;
   } else {
-    return res.status(400).json({ ok: false, error: 'Seriale o FR non valido. Formati attesi: 8000XXXX oppure FRXXXXX' });
+    return res.status(400).json({ ok: false, error: 'Seriale, FR o ICCID non valido. Formati attesi: 8000XXXX, FRXXXXX oppure ICCID (19-20 cifre)' });
   }
 
   let client;
@@ -507,12 +511,13 @@ app.post('/api/verify', async (req, res) => {
 
     // 1) Anagrafica FR (master)
     let registry = null;
+    let dataRow  = null;   // record di collaudo più recente (caricato in step 1 per iccid, in step 2 per fr/ext_sn)
     if (searchBy === 'fr') {
       const rRes = await client.query(
         `SELECT fr, ext_sn, sn, esito, stato, tentativi, data_creazione, data_rientro
          FROM fr_registry WHERE fr = $1`, [searchVal]);
       if (rRes.rows.length > 0) registry = rRes.rows[0];
-    } else {
+    } else if (searchBy === 'ext_sn') {
       // per ext_sn: trova l'FR dal collaudo più recente, poi carica registry
       const dt = await client.query(
         `SELECT fr FROM device_tests WHERE ext_sn = $1 AND fr IS NOT NULL ORDER BY data DESC LIMIT 1`,
@@ -523,15 +528,33 @@ app.post('/api/verify', async (req, res) => {
            FROM fr_registry WHERE fr = $1`, [dt.rows[0].fr]);
         if (rRes.rows.length > 0) registry = rRes.rows[0];
       }
+    } else {
+      // per iccid: trova il collaudo più recente; da lì ricava FR -> registry.
+      // dataRow viene caricato qui e riusato nello step 2 (no query duplicata).
+      const dtRes = await client.query(
+        `SELECT id, sn, ext_sn, iccid, esito_test, sgw_type, data, data_stampa, fr
+         FROM device_tests WHERE iccid = $1 ORDER BY data DESC LIMIT 1`, [searchVal]);
+      if (dtRes.rows.length > 0) {
+        dataRow = dtRes.rows[0];
+        const frFromRow = dataRow.fr;
+        if (frFromRow) {
+          const rRes = await client.query(
+            `SELECT fr, ext_sn, sn, esito, stato, tentativi, data_creazione, data_rientro
+             FROM fr_registry WHERE fr = $1`, [frFromRow]);
+          if (rRes.rows.length > 0) registry = rRes.rows[0];
+        }
+      }
     }
 
     // 2) Record di collaudo (device_tests) — più recente
-    let dataRow = null;
     if (searchBy === 'fr') {
       const dtRes = await client.query(
         `SELECT id, sn, ext_sn, iccid, esito_test, sgw_type, data, data_stampa, fr
          FROM device_tests WHERE fr = $1 ORDER BY data DESC LIMIT 1`, [searchVal]);
       if (dtRes.rows.length > 0) dataRow = dtRes.rows[0];
+    } else if (searchBy === 'iccid') {
+      // dataRow già caricato nello step 1 (registry lookup per iccid)
+      // — evitiamo una seconda query
     } else {
       const dtRes = await client.query(
         `SELECT id, sn, ext_sn, iccid, esito_test, sgw_type, data, data_stampa, fr
@@ -539,8 +562,8 @@ app.post('/api/verify', async (req, res) => {
       if (dtRes.rows.length > 0) dataRow = dtRes.rows[0];
     }
 
-    // 3) Se ricerca per ext_sn e nessun collaudo, 404
-    if (searchBy === 'ext_sn' && !dataRow) {
+    // 3) Se ricerca per ext_sn o iccid e nessun collaudo, 404
+    if ((searchBy === 'ext_sn' || searchBy === 'iccid') && !dataRow) {
       return res.status(404).json({ ok: false, error: `Nessun record trovato per ${label}` });
     }
     // 4) Se ricerca per FR e non c'è neanche l'anagrafica, 404

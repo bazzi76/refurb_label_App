@@ -527,7 +527,19 @@
                autocomplete="off"
                inputmode="numeric">
       </div>
-      <p class="hint">// codice FR a 5 cifre (es. 62676 → FR62676). La ricerca FR ha priorita.</p>
+      <p class="hint">// codice FR a 5 cifre (es. 62676 → FR62676).</p>
+
+      <label class="field-label" for="iccid-input" style="margin-top:1rem;">oppure ICCID</label>
+      <div class="input-wrap">
+        <input type="text"
+               id="iccid-input"
+               maxlength="20"
+               placeholder="8939010000XXXXXXXXXX"
+               autocomplete="off"
+               inputmode="numeric"
+               style="padding-left:12px;">
+      </div>
+      <p class="hint">// ICCID SIM a 20 cifre. Priorita: FR > ICCID > seriale.</p>
 
       <button class="btn-verify" id="verify-btn" onclick="submitVerify()">
         <div class="spinner"></div>
@@ -626,6 +638,7 @@
   <script>
     const input      = document.getElementById('sn-input');
     const frInput    = document.getElementById('fr-input');
+    const iccidInput = document.getElementById('iccid-input');
     const verifyBtn  = document.getElementById('verify-btn');
     const printBtn   = document.getElementById('print-btn');
     const btnActions = document.getElementById('btn-actions');
@@ -643,7 +656,7 @@
 
     input.addEventListener('input', () => {
       input.value = input.value.replace(/\D/g, '').slice(0, 4);
-      if (input.value) frInput.value = '';
+      if (input.value) { frInput.value = ''; iccidInput.value = ''; }
       if (currentExtSn && input.value !== currentExtSn.slice(4)) {
         resetAfterInput();
       }
@@ -653,10 +666,18 @@
     });
     frInput.addEventListener('input', () => {
       frInput.value = frInput.value.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^FR/, '').replace(/[^0-9]/g, '').slice(0, 5);
-      if (frInput.value) input.value = '';
+      if (frInput.value) { input.value = ''; iccidInput.value = ''; }
       if (currentExtSn) resetAfterInput();
     });
     frInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitVerify();
+    });
+    iccidInput.addEventListener('input', () => {
+      iccidInput.value = iccidInput.value.replace(/\D/g, '').slice(0, 20);
+      if (iccidInput.value) { input.value = ''; frInput.value = ''; }
+      if (currentExtSn) resetAfterInput();
+    });
+    iccidInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') submitVerify();
     });
 
@@ -821,18 +842,22 @@
 
     // ── STEP 1: VERIFICA ────────────────────────────────────────────────────────
     async function submitVerify() {
-      const suffix = input.value.trim();
-      const frSuffix = frInput.value.trim();
+      const suffix      = input.value.trim();
+      const frSuffix    = frInput.value.trim();
+      const iccidVal    = iccidInput.value.trim();
 
-      // FR ha priorita se presente (5 cifre), altrimenti SN (4 cifre)
+      // Priorita: FR (5 cifre) > ICCID (19-20 cifre) > seriale (4 cifre)
       let payload;
       if (frSuffix.length === 5) {
         payload = { fr: 'FR' + frSuffix };
+      } else if (iccidVal.length >= 19) {
+        payload = { iccid: iccidVal };
       } else if (suffix.length === 4) {
         payload = { ext_sn: '8000' + suffix };
       } else {
-        // Nessun input valido
-        if (suffix) { frInput.focus(); frInput.style.outline='2px solid var(--nok)'; setTimeout(()=>frInput.style.outline='',800); }
+        // Nessun input valido — evidenzia il campo piu lungo compilato
+        if (iccidVal) { iccidInput.style.outline='2px solid var(--nok)'; setTimeout(()=>iccidInput.style.outline='',800); iccidInput.focus(); }
+        else if (suffix) { frInput.focus(); frInput.style.outline='2px solid var(--nok)'; setTimeout(()=>frInput.style.outline='',800); }
         else { input.focus(); input.style.outline='2px solid var(--nok)'; setTimeout(()=>input.style.outline='',800); }
         return;
       }
@@ -1052,8 +1077,12 @@
       const params = new URLSearchParams(window.location.search);
       const fr = (params.get('fr') || '').toUpperCase();
       const sn = params.get('sn') || '';
+      const iccid = params.get('iccid') || '';
       if (fr && /^FR\d{5}$/.test(fr)) {
         frInput.value = fr.replace(/^FR/, '');
+        submitVerify();
+      } else if (iccid && /^\d{19,20}$/.test(iccid)) {
+        iccidInput.value = iccid;
         submitVerify();
       } else if (sn && /^8000\d{4}$/.test(sn)) {
         input.value = sn.slice(4);
