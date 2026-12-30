@@ -500,3 +500,11 @@ Oltre a `device_tests`, `outbound_boxes`, `outbound_box_items`, `rientri`, `fr_r
 - **Servizio riavviato**: `sudo systemctl restart refurb-labeler.service` (modifica a `server.js`).
 - **Test end-to-end** (curl su HTTPS): ICCID reale `89390100002355554985` → 200 OK (FR65551, riparato, in_box_cliente, box RBOX-0055); regressione FR + SN OK; ICCID corto → 400; ICCID inesistente → 404.
 - **Commit**: questa sessione.
+
+### Sessione del 2026-12-30 (fix footer host DB)
+
+- **Problema**: il footer di `index.html` mostrava `DB device_db@matteigiacomo.info`, etichetta obsoleta/errata — il DB e sempre stato in locale (`server.js` host: `10.11.12.8`). Solo display, nessun impatto funzionale; `matteigiacomo.info` non compare in alcuna configurazione reale.
+- **Fix**: footer `index.html` riga 629 → `DB device_db@10.11.12.8`. Unico file con quel riferimento fuorviante (verificato: `report.html`, `outbox.html`, `fr-label.html` non lo contenevano).
+- **Backup**: `public/index.html.bak_20261230_114010`.
+- **No restart** (file statico); richiede hard refresh browser.
+- **Commit**: `f754295`.
